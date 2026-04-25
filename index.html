@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Hoster</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, sans-serif; background: #1a1a2e; color: #eee; min-height: 100vh; padding: 2rem; }
+  h1 { font-size: 1.5rem; margin-bottom: 1.5rem; color: #a78bfa; }
+  .card { background: #16213e; border-radius: 12px; padding: 1.5rem; margin-bottom: 1.5rem; }
+  input, button { border-radius: 8px; border: none; padding: 0.6rem 1rem; font-size: 1rem; }
+  input[type=password] { background: #0f3460; color: #eee; width: 100%; margin-bottom: 0.75rem; }
+  button { background: #a78bfa; color: #fff; cursor: pointer; font-weight: 600; }
+  button:hover { background: #7c3aed; }
+  button:disabled { background: #444; cursor: default; }
+  .drop-zone { border: 2px dashed #a78bfa55; border-radius: 12px; padding: 2rem; text-align: center; cursor: pointer; transition: background 0.2s; margin-bottom: 1rem; }
+  .drop-zone.drag { background: #a78bfa22; }
+  #file-input { display: none; }
+  .progress { background: #0f3460; border-radius: 8px; height: 8px; margin: 0.5rem 0; overflow: hidden; }
+  .progress-bar { background: #a78bfa; height: 100%; width: 0; transition: width 0.3s; }
+  .status { margin-top: 0.5rem; font-size: 0.9rem; min-height: 1.2rem; }
+  .status.ok { color: #4ade80; }
+  .status.err { color: #f87171; }
+  .file-list { display: flex; flex-direction: column; gap: 1rem; }
+  .file-item { background: #0f3460; border-radius: 8px; padding: 0.75rem 1rem; }
+  .file-meta { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+  .file-name { flex: 1; font-size: 0.9rem; word-break: break-all; }
+  .file-size { font-size: 0.75rem; color: #aaa; white-space: nowrap; }
+  .btn-sm { padding: 0.3rem 0.75rem; font-size: 0.8rem; }
+  .btn-red { background: #ef4444; }
+  .btn-red:hover { background: #dc2626; }
+  .btn-green { background: #22c55e; }
+  .btn-green:hover { background: #16a34a; }
+  .copied { background: #4ade80 !important; color: #111 !important; }
+  .lock { display: flex; gap: 0.5rem; align-items: center; }
+  .lock input { margin: 0; width: auto; flex: 1; }
+  video { width: 100%; border-radius: 8px; margin-top: 0.5rem; background: #000; display: none; }
+  video.open { display: block; }
+</style>
+</head>
+<body>
+
+<h1>🎬 Video Hoster</h1>
+
+<div class="card">
+  <div class="lock">
+    <input type="password" id="pwd" placeholder="Password">
+    <button onclick="loadFiles()">Login</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="drop-zone" id="drop-zone" onclick="document.getElementById('file-input').click()">
+    <div>📁 Click or drag & drop a video file here</div>
+    <div style="font-size:0.8rem;color:#aaa;margin-top:0.4rem">Max 500MB</div>
+  </div>
+  <input type="file" id="file-input" accept="video/*,audio/*,image/*">
+  <div class="progress"><div class="progress-bar" id="prog-bar"></div></div>
+  <div class="status" id="status"></div>
+</div>
+
+<div class="card">
+  <h2 style="margin-bottom:1rem;font-size:1rem">Uploaded Files</h2>
+  <div class="file-list" id="file-list"><div style="color:#aaa;font-size:0.9rem">Login to see files.</div></div>
+</div>
+
+<script>
+const pwd = () => document.getElementById('pwd').value;
+const setStatus = (msg, type) => {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.className = 'status ' + (type || '');
+};
+
+const dz = document.getElementById('drop-zone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); uploadFile(e.dataTransfer.files[0]); });
+document.getElementById('file-input').addEventListener('change', e => uploadFile(e.target.files[0]));
+
+async function uploadFile(file) {
+  if (!file) return;
+  if (!pwd()) return setStatus('Enter your password first.', 'err');
+  setStatus(`Uploading ${file.name}...`);
+  const bar = document.getElementById('prog-bar');
+  const form = new FormData();
+  form.append('file', file);
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/upload');
+  xhr.setRequestHeader('x-password', pwd());
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable) bar.style.width = (e.loaded / e.total * 100) + '%';
+  };
+  xhr.onload = () => {
+    bar.style.width = '100%';
+    if (xhr.status === 200) {
+      const data = JSON.parse(xhr.responseText);
+      setStatus('✅ Uploaded! Link copied to clipboard.', 'ok');
+      navigator.clipboard.writeText(data.url).catch(() => {});
+      loadFiles();
+    } else {
+      const err = JSON.parse(xhr.responseText);
+      setStatus('❌ ' + err.error, 'err');
+    }
+    setTimeout(() => bar.style.width = '0', 2000);
+  };
+  xhr.onerror = () => setStatus('❌ Network error', 'err');
+  xhr.send(form);
+}
+
+async function loadFiles() {
+  if (!pwd()) return;
+  const res = await fetch('/files', { headers: { 'x-password': pwd() } });
+  if (!res.ok) { setStatus('Wrong password or server error.', 'err'); return; }
+  const files = await res.json();
+  const list = document.getElementById('file-list');
+  if (!files.length) { list.innerHTML = '<div style="color:#aaa;font-size:0.9rem">No files yet.</div>'; return; }
+  list.innerHTML = files.map((f, i) => `
+    <div class="file-item">
+      <div class="file-meta">
+        <span class="file-name">${f.key}</span>
+        <span class="file-size">${(f.size/1024/1024).toFixed(1)} MB</span>
+        <button class="btn-sm btn-green" onclick="togglePlayer(${i})">▶ Play</button>
+        <button class="btn-sm" onclick="copyLink('${f.url}', this)">Copy Link</button>
+        <button class="btn-sm btn-red" onclick="deleteFile('${f.key}', this)">Delete</button>
+      </div>
+      <video id="player-${i}" controls preload="none">
+        <source src="${f.url}">
+      </video>
+    </div>
+  `).join('');
+}
+
+function togglePlayer(i) {
+  const v = document.getElementById('player-' + i);
+  v.classList.toggle('open');
+  if (v.classList.contains('open')) v.play();
+  else { v.pause(); v.currentTime = 0; }
+}
+
+function copyLink(url, btn) {
+  navigator.clipboard.writeText(url);
+  btn.textContent = 'Copied!';
+  btn.classList.add('copied');
+  setTimeout(() => { btn.textContent = 'Copy Link'; btn.classList.remove('copied'); }, 1500);
+}
+
+async function deleteFile(key, btn) {
+  if (!confirm('Delete this file?')) return;
+  btn.disabled = true;
+  const res = await fetch('/files/' + encodeURIComponent(key), { method: 'DELETE', headers: { 'x-password': pwd() } });
+  if (res.ok) loadFiles();
+  else btn.disabled = false;
+}
+</script>
+</body>
+</html>
